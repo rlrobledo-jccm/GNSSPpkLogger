@@ -2,7 +2,12 @@ name: Compilar APK
 
 on:
   push:
+    paths-ignore:
+      - '*.zip'
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -27,3 +32,14 @@ jobs:
           name: GnssPpkLogger-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      - name: Preparar APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk GnssPpkLogger.apk
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          name: Versión 1.0.${{ github.run_number }}
+          body: Compilación automática ${{ github.sha }}
+          files: GnssPpkLogger.apk
+          make_latest: true
