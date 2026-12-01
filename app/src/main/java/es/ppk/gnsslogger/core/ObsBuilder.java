@@ -20,6 +20,13 @@ public final class ObsBuilder {
     public static int leapSeconds = 18;
     /** Incertidumbre máxima de tiempo de recepción admitida para el código. */
     public static long maxTimeUncertaintyNs = 500;
+    /**
+     * Lleva cada época al segundo GPS entero más próximo, corrigiendo código y
+     * fase con la velocidad de cambio de la pseudodistancia. Así las épocas del
+     * móvil coinciden con las de la estación base (Emlid Studio y RTKLIB exigen
+     * que estén casi sincronizadas).
+     */
+    public static boolean alignToWholeSecond = true;
 
     private ObsBuilder() {}
 
@@ -53,6 +60,7 @@ public final class ObsBuilder {
             s.frequencyHz = freq;
 
             s.pseudorange = pseudorange(sys, m, fullTime, tow, bias);
+            s.rangeRate = m.pseudorangeRateMps;
 
             if (!Double.isNaN(freq)) {
                 double lambda = C / freq;
@@ -75,7 +83,29 @@ public final class ObsBuilder {
             so.signals.put(slot, s);
             ep.sats.put(id, so);
         }
-        return ep;
+        return alignToWholeSecond ? align(ep) : ep;
+    }
+
+    /** Desplaza la época al segundo entero más cercano (|dt| <= 0,5 s). */
+    static Epoch align(Epoch ep) {
+        long sec = 1_000_000_000L;
+        double exactNs = ep.towNanos + ep.fracNanos;          // tiempo real de la época
+        long rounded = Math.round(exactNs / sec) * sec;       // segundo entero más próximo
+        double dt = (rounded - exactNs) * 1e-9;               // s
+        long week = ep.week;
+        if (rounded >= Epoch.WEEK_NS) { rounded -= Epoch.WEEK_NS; week++; }
+        Epoch out = new Epoch(week, rounded, 0.0);
+        for (java.util.Map.Entry<String, Epoch.SatObs> e : ep.sats.entrySet()) {
+            for (Epoch.Signal s : e.getValue().signals.values()) {
+                if (Double.isNaN(s.rangeRate)) continue;
+                if (!Double.isNaN(s.pseudorange)) s.pseudorange += s.rangeRate * dt;
+                if (!Double.isNaN(s.phase) && !Double.isNaN(s.frequencyHz)) {
+                    s.phase += s.rangeRate * dt / (C / s.frequencyHz);
+                }
+            }
+            out.sats.put(e.getKey(), e.getValue());
+        }
+        return out;
     }
 
     static double pseudorange(char sys, RawData.Measurement m, long fullTime, long tow, double bias) {

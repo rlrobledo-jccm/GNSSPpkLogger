@@ -99,5 +99,7 @@ public final class Epoch {
         public double snr = Double.NaN;         // dB-Hz
         public int lli;                         // bit0 pérdida de enganche, bit1 medio ciclo
         public double frequencyHz = Double.NaN;
+        /** Velocidad de cambio de la pseudodistancia (m/s), para alinear épocas. */
+        public double rangeRate = Double.NaN;
     }
 }

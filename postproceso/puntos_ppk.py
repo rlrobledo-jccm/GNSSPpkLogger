@@ -14,6 +14,7 @@ Opciones:
     --huso N        huso UTM forzado (por defecto, el que corresponda a cada punto)
     --salida F      CSV de salida (por defecto: <puntos>_coordenadas.csv)
     --geojson F     además, escribe los puntos en GeoJSON
+    --kml F         además, escribe los puntos en KML (Google Earth, QGIS…)
 
 Requisitos: solo Python 3 (sin librerías externas).
 
@@ -125,6 +126,24 @@ def utm(lat, lon, zone=None):
         eta += aj * math.cos(2 * j * xi_p) * math.sinh(2 * j * eta_p)
     return zone, fe + k0 * a_ * eta, fn + k0 * a_ * xi
 
+# --------------------------------------------------------------------- KML
+
+def write_kml(path, results):
+    from xml.sax.saxutils import escape
+    pm = []
+    for r in results:
+        desc = (f"Calidad {r['calidad']} · {r['epocas_usadas']} épocas · "
+                f"sdE {r['sd_e']:.2f} m · sdN {r['sd_n']:.2f} m · sdH {r['sd_h']:.2f} m<br/>"
+                f"UTM {r['huso']}N: {r['utm_x']:.3f} / {r['utm_y']:.3f} · h elip {r['h_elip']:.3f} m")
+        pm.append(f"""  <Placemark>
+    <name>{escape(r['punto'])}</name>
+    <description><![CDATA[{desc}]]></description>
+    <Point><coordinates>{r['lon']:.9f},{r['lat']:.9f},{r['h_elip']:.3f}</coordinates></Point>
+  </Placemark>""")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write('<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2">\n<Document>\n'
+                + "\n".join(pm) + "\n</Document>\n</kml>\n")
+
 # --------------------------------------------------------------- principal
 
 def main():
@@ -136,6 +155,7 @@ def main():
     ap.add_argument("--huso", type=int, default=None)
     ap.add_argument("--salida", default=None)
     ap.add_argument("--geojson", default=None)
+    ap.add_argument("--kml", default=None)
     a = ap.parse_args()
 
     sols = read_pos(a.pos)
@@ -199,11 +219,15 @@ def main():
         with open(a.geojson, "w", encoding="utf-8") as f:
             json.dump(fc, f, ensure_ascii=False, indent=1)
 
+    if a.kml:
+        write_kml(a.kml, results)
+
     print(f"{'Punto':<10}{'UTM X':>13}{'UTM Y':>14}{'h elip':>10}  {'sdE':>6}{'sdN':>6}{'sdH':>6}  {'Calidad':<7}{'%FIX':>5}{'N':>6}")
     for r in results:
         print(f"{r['punto']:<10}{r['utm_x']:>13.3f}{r['utm_y']:>14.3f}{r['h_elip']:>10.3f}  "
               f"{r['sd_e']:>6.2f}{r['sd_n']:>6.2f}{r['sd_h']:>6.2f}  {r['calidad']:<7}{r['pct_fix']:>5.0f}{r['epocas_usadas']:>6}")
-    print(f"\nGuardado en {out_path}" + (f" y {a.geojson}" if a.geojson else ""))
+    extra = [x for x in (a.geojson, a.kml) if x]
+    print(f"\nGuardado en {out_path}" + (" y " + ", ".join(extra) if extra else ""))
     print("Nota: sd = dispersión interna del estacionamiento; la exactitud real suele ser peor.")
 
 
