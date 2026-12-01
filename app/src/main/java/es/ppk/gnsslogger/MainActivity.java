@@ -52,6 +52,7 @@ import java.util.TimeZone;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import es.ppk.gnsslogger.core.DgpsProcessor;
 import es.ppk.gnsslogger.core.IgnDownloader;
 import es.ppk.gnsslogger.core.IgnStations;
 import es.ppk.gnsslogger.core.ObsBuilder;
@@ -145,6 +146,7 @@ public class MainActivity extends Activity implements GnssRecorder.Listener, Sen
         findViewById(R.id.btnMark).setOnClickListener(v -> markStaked());
         findViewById(R.id.btnOccupy).setOnClickListener(v -> occupyHere());
         findViewById(R.id.btnIgn).setOnClickListener(v -> chooseSessionForBase());
+        findViewById(R.id.btnDgps).setOnClickListener(v -> chooseSessionForDgps());
 
         UpdateChecker updater = new UpdateChecker(this, this::appendLog);
         findViewById(R.id.btnUpdate).setOnClickListener(v -> updater.check(true));
@@ -655,6 +657,12 @@ public class MainActivity extends Activity implements GnssRecorder.Listener, Sen
                             + (r.nav != null ? " + " + r.nav.getName() : " — sin fichero de navegación"));
                     if (!r.missingHours.isEmpty()) {
                         appendLog("Atención: faltan horas " + r.missingHours + ". Repite la descarga más tarde.");
+                        new AlertDialog.Builder(this).setTitle("Base incompleta")
+                                .setMessage("Faltan datos de: " + String.join(", ", r.missingHours) + ".\n\n"
+                                        + "El IGN publica cada hora unos minutos después de que termine (en hora UTC; "
+                                        + "en invierno, la hora de Madrid menos 1). Vuelve a descargar más tarde: "
+                                        + "sin esas horas, parte de la sesión no se podrá corregir.")
+                                .setPositiveButton("Entendido", null).show();
                     }
                     toast("Base " + code + " descargada");
                 });
@@ -667,6 +675,83 @@ public class MainActivity extends Activity implements GnssRecorder.Listener, Sen
                 runOnUiThread(() -> { downloading = false; syncAsync(); });
             }
         }, "ign").start();
+    }
+
+    // ============================================================ cálculo DGPS
+
+    private boolean computing;
+
+    private File[] sessions() {
+        File[] fs = store.currentDir().listFiles((d, n) -> n.matches(".*\\.\\d\\do$") && !n.startsWith("BASE_"));
+        if (fs != null) java.util.Arrays.sort(fs, (x, y) -> Long.compare(y.lastModified(), x.lastModified()));
+        return fs;
+    }
+
+    private void chooseSessionForDgps() {
+        if (computing) { toast("Ya hay un cálculo en curso."); return; }
+        File[] fs = sessions();
+        if (fs == null || fs.length == 0) { toast("No hay sesiones grabadas en este proyecto."); return; }
+        if (fs.length == 1) { startDgps(fs[0]); return; }
+        String[] names = new String[fs.length];
+        for (int i = 0; i < fs.length; i++) names[i] = fs[i].getName();
+        new AlertDialog.Builder(this).setTitle("¿Qué sesión calculo?")
+                .setItems(names, (d, w) -> startDgps(fs[w])).show();
+    }
+
+    private void startDgps(File session) {
+        String stem = session.getName().replaceAll("\\.\\d\\do$", "");
+        File dir = store.currentDir();
+        File points = new File(dir, stem + "_puntos.csv");
+        File[] bases = dir.listFiles((d, n) -> n.startsWith("BASE_") && n.contains("_" + stem + ".") && n.matches(".*\\.\\d\\do$"));
+        if (bases == null || bases.length == 0) {
+            new AlertDialog.Builder(this)
+                    .setMessage("Esta sesión no tiene todavía datos de la estación base. ¿Los descargo ahora?")
+                    .setPositiveButton("Descargar", (d, w) -> chooseStation(session))
+                    .setNegativeButton("Cancelar", null).show();
+            return;
+        }
+        if (!points.exists()) { toast("No encuentro " + points.getName()); return; }
+        java.util.Arrays.sort(bases, (x, y) -> Long.compare(y.lastModified(), x.lastModified()));
+        File base = bases[0];
+        File nav = new File(dir, base.getName().replaceAll("o$", "p"));
+        if (!nav.exists()) { toast("Falta el fichero de navegación " + nav.getName()); return; }
+        computing = true;
+        appendLog("Calculando DGPS de " + session.getName() + " con " + base.getName() + "…");
+        new Thread(() -> {
+            try {
+                DgpsProcessor.Result r = DgpsProcessor.process(session, base, nav, points,
+                        m -> runOnUiThread(() -> appendLog(m)));
+                File csv = new File(dir, stem + "_coordenadas.csv");
+                File kml = new File(dir, stem + "_puntos.kml");
+                DgpsProcessor.writeCsv(r, csv);
+                DgpsProcessor.writeKml(r, kml);
+                runOnUiThread(() -> showDgps(r, csv, kml));
+            } catch (IOException | RuntimeException e) {
+                runOnUiThread(() -> appendLog("Error en el cálculo: " + e.getMessage()));
+            } finally {
+                runOnUiThread(() -> { computing = false; syncAsync(); });
+            }
+        }, "dgps").start();
+    }
+
+    private void showDgps(DgpsProcessor.Result r, File csv, File kml) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(String.format(Locale.ROOT, "Épocas con solución: %d de %d · base a %.1f km%n%n",
+                r.solvedEpochs, r.roverEpochs, r.baseDistanceKm));
+        if (r.points.isEmpty()) sb.append("Ningún estacionamiento con datos suficientes.");
+        for (DgpsProcessor.PointResult p : r.points) {
+            sb.append(String.format(Locale.ROOT, "%s%n  UTM %dN  X %.2f  Y %.2f%n  h elip (marca) %.2f m%n"
+                            + "  precisión estimada ±%.1f m (H)  ±%.1f m (V)%n  %d épocas · %.1f satélites%n%n",
+                    p.name, p.zone, p.utmX, p.utmY, p.hMark, p.precH, p.precV, p.epochs, p.meanSats));
+        }
+        sb.append("Guardado en ").append(csv.getName()).append(" y ").append(kml.getName());
+        TextView tv = new TextView(this);
+        tv.setText(sb.toString());
+        tv.setTextIsSelectable(true);
+        tv.setPadding(48, 24, 48, 0);
+        new AlertDialog.Builder(this).setTitle("Coordenadas DGPS").setView(tv)
+                .setPositiveButton("Aceptar", null).show();
+        appendLog("Coordenadas: " + csv.getName() + ", " + kml.getName());
     }
 
     // ============================================================ grabación

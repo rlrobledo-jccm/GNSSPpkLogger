@@ -167,7 +167,23 @@ frecuencia disponible (1 s si existe):
 Comprueba que las coordenadas de la cabecera del RINEX de la base son las
 oficiales ETRS89 (si no, ponlas a mano en RTKLIB: *Options → Positions → Base*).
 
-## 7. Postproceso con Emlid Studio (recomendado, sin programar)
+## 7. Coordenadas directamente en la app (DGPS)
+
+Pestaña GRABACIÓN → **Calcular coordenadas de los puntos (DGPS)**:
+
+1. Elige la sesión. Si aún no tiene base, la app ofrece descargarla.
+2. Corrige cada época del móvil con la estación base (código, GPS + Galileo)
+   y promedia cada estacionamiento (mediana, descartando 5 s al principio y al final).
+3. Muestra y guarda en el proyecto:
+   - `SESION_coordenadas.csv`: UTM, altura elipsoidal de la marca, precisión estimada
+   - `SESION_puntos.kml`: para Google Earth, QGIS, etc.
+
+Es el método adecuado para móviles **sin fase** (p. ej. Samsung con Snapdragon),
+con los que Emlid Studio no llega a dar solución diferencial. La precisión
+depende sobre todo del sitio: a cielo abierto y con 10 min por punto, del orden
+de 1 m; junto a edificios, decenas de metros.
+
+## 7 bis. Postproceso con Emlid Studio (móviles con fase)
 
 Emlid Studio es gratuito (Windows y macOS) y admite RINEX de cualquier receptor.
 
