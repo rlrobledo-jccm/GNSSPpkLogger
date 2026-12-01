@@ -1,0 +1,43 @@
+name: Desplegar zip
+
+on:
+  push:
+    paths:
+      - '*.zip'
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  desplegar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Descomprimir y guardar
+        run: |
+          set -e
+          ZIP=$(ls -t *.zip | head -n1)
+          echo "Zip: $ZIP"
+          rm -rf /tmp/z && mkdir -p /tmp/z
+          unzip -q -o "$ZIP" -d /tmp/z
+          SRC=/tmp/z
+          if [ ! -f /tmp/z/settings.gradle ]; then
+            SRC=$(dirname "$(find /tmp/z -maxdepth 3 -name settings.gradle | head -n1)")
+          fi
+          [ -f "$SRC/settings.gradle" ] || { echo "El zip no contiene el proyecto"; exit 1; }
+          rm -rf "$SRC/.github" "$SRC/.git"
+          cp -a "$SRC"/. ./
+          git rm -q --cached *.zip || true
+          rm -f *.zip
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A
+          git commit -m "Actualización desde $ZIP" || echo "Sin cambios"
+          git push
+
+      - name: Lanzar compilación
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run build.yml --ref "${{ github.ref_name }}"
