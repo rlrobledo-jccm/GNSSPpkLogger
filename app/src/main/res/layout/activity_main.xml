@@ -143,7 +143,21 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Duración objetivo (s): " />
+                    android:text="Altura antena (m): " />
+
+                <EditText
+                    android:id="@+id/antennaHeight"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:inputType="numberDecimal"
+                    android:maxLength="5"
+                    android:text="1.80" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="  Duración (s): " />
 
                 <EditText
                     android:id="@+id/targetSeconds"
@@ -162,6 +176,19 @@
                 android:enabled="false"
                 android:text="Iniciar estacionamiento"
                 android:textSize="18sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:text="Datos de la estación base"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnIgn"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Descargar base IGN (estación más cercana)" />
         </LinearLayout>
 
         <!-- ============ Pestaña REPLANTEO ============ -->
@@ -261,6 +288,27 @@
                     android:layout_weight="1"
                     android:text="Estacionar aquí" />
             </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/versionLabel"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnUpdate"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Buscar actualización" />
         </LinearLayout>
 
         <TextView

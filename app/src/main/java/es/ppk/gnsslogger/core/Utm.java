@@ -46,6 +46,34 @@ public final class Utm {
         return new double[]{lat, lon0 + Math.toDegrees(lam)};
     }
 
+    /** Geográficas → {huso, X, Y} (hemisferio norte; huso automático si zone <= 0). */
+    public static double[] fromLatLon(double lat, double lon, int zone) {
+        if (zone <= 0) zone = (int) Math.floor((lon + 180) / 6) + 1;
+        double n = F / (2 - F);
+        double n2 = n * n, n3 = n2 * n, n4 = n3 * n, n5 = n4 * n, n6 = n5 * n;
+        double a = A / (1 + n) * (1 + n2 / 4 + n4 / 64 + n6 / 256);
+        double[] alpha = {
+                n / 2 - 2 * n2 / 3 + 5 * n3 / 16 + 41 * n4 / 180 - 127 * n5 / 288 + 7891 * n6 / 37800,
+                13 * n2 / 48 - 3 * n3 / 5 + 557 * n4 / 1440 + 281 * n5 / 630 - 1983433 * n6 / 1935360,
+                61 * n3 / 240 - 103 * n4 / 140 + 15061 * n5 / 26880 + 167603 * n6 / 181440,
+                49561 * n4 / 161280 - 179 * n5 / 168 + 6601661 * n6 / 7257600,
+                34729 * n5 / 80640 - 3418889 * n6 / 1995840,
+                212378941 * n6 / 319334400
+        };
+        double e = Math.sqrt(F * (2 - F));
+        double phi = Math.toRadians(lat);
+        double lam = Math.toRadians(lon - ((zone - 1) * 6 - 180 + 3));
+        double t = Math.sinh(atanh(Math.sin(phi)) - e * atanh(e * Math.sin(phi)));
+        double xiP = Math.atan2(t, Math.cos(lam));
+        double etaP = atanh(Math.sin(lam) / Math.sqrt(1 + t * t));
+        double xi = xiP, eta = etaP;
+        for (int j = 1; j <= 6; j++) {
+            xi += alpha[j - 1] * Math.sin(2 * j * xiP) * Math.cosh(2 * j * etaP);
+            eta += alpha[j - 1] * Math.cos(2 * j * xiP) * Math.sinh(2 * j * etaP);
+        }
+        return new double[]{zone, 500000.0 + K0 * a * eta, K0 * a * xi};
+    }
+
     private static double atanh(double v) {
         return 0.5 * Math.log((1 + v) / (1 - v));
     }

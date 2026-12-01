@@ -62,6 +62,20 @@ public final class Epoch {
                 c[0], c[1], c[2], c[3], c[4], ms / 1000, ms % 1000);
     }
 
+    /**
+     * Hora UTC en el formato de Emlid Flow / Emlid Studio:
+     * "2026-12-01 12:00:00.3 UTC+00:00" (GPST - segundos intercalares).
+     */
+    public String utcEmlidString(int leapSeconds) {
+        long ns = towNanos - leapSeconds * 1_000_000_000L + Math.round(fracNanos);
+        long wholeSec = Math.floorDiv(ns, 1_000_000_000L);
+        long tenths = Math.floorMod(ns, 1_000_000_000L) / 100_000_000L;
+        LocalDateTime t = GPS_EPOCH.plusDays(week * 7).plusSeconds(wholeSec);
+        return String.format(java.util.Locale.ROOT, "%04d-%02d-%02d %02d:%02d:%02d.%d UTC+00:00",
+                t.getYear(), t.getMonthValue(), t.getDayOfMonth(), t.getHour(), t.getMinute(),
+                t.getSecond(), tenths);
+    }
+
     /** Observables de un satélite. Clave: ranura de señal ("1C", "5Q", "2I"...). */
     public static final class SatObs {
         public final char sys;

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- El servidor de datos del IGN puede redirigir de https a http. -->
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">datos-geodesia.ign.es</domain>
+    </domain-config>
+</network-security-config>

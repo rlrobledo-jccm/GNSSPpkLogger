@@ -35,7 +35,16 @@ Qué aporta frente a GnssLogger / Geo++ RINEX Logger:
 5. Pasa el APK al móvil e instálalo (Android pedirá permitir «instalar apps de
    origen desconocido» para el gestor de archivos o el navegador).
 
-Cada vez que subas un cambio, GitHub genera un APK nuevo.
+Cada vez que subas un cambio, GitHub genera un APK nuevo y lo publica como
+**Release** (pestaña *Releases* del repositorio, versión 1.0.N).
+
+**Actualizaciones:** la app consulta las Releases al abrirse (una vez al día)
+y con el botón **Buscar actualización**. Si hay una versión nueva, la descarga y
+abre el instalador; pulsa *Actualizar* y se conservan proyectos y ajustes.
+Requisitos: el repositorio debe ser **público**, y la primera vez Android
+pedirá permitir que la app instale aplicaciones. Todas las versiones se
+firman con la misma clave (`app/ppk-debug.keystore`), por eso se instalan
+encima sin desinstalar.
 
 ### Opción B — En tu ordenador con Android Studio
 
@@ -71,7 +80,8 @@ Contenido de la carpeta de un proyecto:
 | Fichero | Qué es |
 |---|---|
 | `SESION_aaaammdd_hhmmss.26o` | observaciones RINEX de cada sesión |
-| `SESION_..._puntos.csv` | estacionamientos (tiempos GPST) |
+| `SESION_..._puntos.csv` | estacionamientos (tiempos GPST, altura de antena) |
+| `SESION_..._emlid.csv` | estacionamientos en formato Emlid Flow (para Stop & Go de Emlid Studio) |
 | `capa_replanteo.kml/kmz/csv` | copia de la capa cargada |
 | `replanteo_resultados.csv` | puntos marcados: posición del móvil, ΔN, ΔE y distancia |
 
@@ -86,7 +96,9 @@ Contenido de la carpeta de un proyecto:
    - `Cortes seguim.` debe quedarse quieto; si sube, hay duty cycling.
 3. En cada punto: pon el móvil **quieto y horizontal**, mejor apoyado sobre una
    **placa metálica de 10–20 cm** (hace de plano de tierra y reduce el
-   multitrayecto) y sobre un jalón o trípode. Pulsa **Iniciar estacionamiento**
+   multitrayecto) y sobre un jalón o trípode. Anota la **altura de antena**:
+   la distancia vertical de la marca del suelo al móvil (p. ej. la altura del
+   jalón). Pulsa **Iniciar estacionamiento**
    y espera al pitido (por defecto 300 s). Pulsa **Terminar estacionamiento**.
 4. Al acabar, **Detener grabación**. Los ficheros se copian a la carpeta del proyecto.
 
@@ -122,6 +134,28 @@ RINEX siguen viniendo del chip interno del móvil.)
 
 ## 6. Datos de la estación base
 
+### Automático desde la app (recomendado)
+
+Pestaña GRABACIÓN → **Descargar base IGN (estación más cercana)**:
+
+1. Elige la sesión (si hay varias).
+2. La app calcula las estaciones ERGNSS del IGN más cercanas a donde grabaste
+   y te las muestra con su distancia. Elige una (normalmente la primera).
+3. Descarga las horas que cubren la sesión (a 1 s si existen; si no, a 30 s),
+   las descomprime (gzip + Hatanaka) y las une en dos ficheros del proyecto:
+   - `BASE_<ESTACIÓN>_<sesión>.26o` → observación de la base
+   - `BASE_<ESTACIÓN>_<sesión>.26p` → navegación mixta
+4. Si una estación no tiene datos de esas horas, prueba con la siguiente.
+
+Requiere conexión a internet. El IGN publica cada fichero horario unos minutos
+después de terminar la hora: si acabas de grabar, espera un rato. Los datos a
+1 s solo se conservan unos meses; para sesiones antiguas se usan los de 30 s.
+
+Si la descompresión fallase, la app guarda en el proyecto el fichero original
+(`.crx.gz`) para que lo conviertas con CRX2RNX en el ordenador.
+
+### Manual
+
 Descarga el RINEX de observación (y el de navegación) de la estación más
 cercana (idealmente < 10–20 km) **para las mismas horas**, a la mayor
 frecuencia disponible (1 s si existe):
@@ -133,7 +167,30 @@ frecuencia disponible (1 s si existe):
 Comprueba que las coordenadas de la cabecera del RINEX de la base son las
 oficiales ETRS89 (si no, ponlas a mano en RTKLIB: *Options → Positions → Base*).
 
-## 7. Postproceso con RTKLIB
+## 7. Postproceso con Emlid Studio (recomendado, sin programar)
+
+Emlid Studio es gratuito (Windows y macOS) y admite RINEX de cualquier receptor.
+
+1. Instala Emlid Studio desde la web de Emlid.
+2. Elige el modo **Stop & Go with Emlid Flow**.
+3. Arrastra a sus casillas:
+   - **Rover**: el `.26o` del móvil.
+   - **Base**: el `BASE_..._.26o` descargado por la app.
+   - **Navigation**: el `BASE_..._.26p` descargado por la app.
+   - **Project CSV**: el `SESION_..._emlid.csv` de la app.
+4. En los ajustes de proceso:
+   - Móvil **sin fase** (p. ej. Samsung con Snapdragon): modo de posicionamiento
+     **DGPS** (o *Code*), solución *Forward*.
+   - Móvil **con fase**: **Kinematic**, solución *Combined*.
+   - Máscara de elevación 15°, y desactiva GLONASS en la resolución de ambigüedades.
+   - Desmarca «Fix only» (con móvil casi nunca hay FIX).
+5. **Process**. Emlid Studio genera un CSV con las coordenadas corregidas de cada
+   punto, ya con la altura de antena descontada.
+
+Las horas del `_emlid.csv` van en UTC, como espera Emlid Studio. Cada punto
+tiene al menos 1 s de duración para que no salga el error «zero points found».
+
+## 8. Postproceso con RTKLIB (alternativa)
 
 Usa **RTKLIB demo5** (rtklibexplorer, versión b34 o posterior).
 
@@ -151,7 +208,7 @@ rnx2rtkp -k ppk_fase.conf -o FINCA1.pos FINCA1_xxx.26o BASE.26o BASE.26n BASE.26
 
 (usa los ficheros de navegación que tengas: mixto `.rnx`/`.26p`, o por sistema).
 
-## 8. Coordenadas de cada punto
+## 9. Coordenadas de cada punto (con RTKLIB)
 
 ```
 python3 postproceso/puntos_ppk.py FINCA1.pos FINCA1_xxx_puntos.csv --geojson FINCA1.geojson
@@ -163,10 +220,11 @@ UTM (huso automático; `--huso 30` para forzarlo), desviaciones típicas E/N/H,
 principio y final de cada punto) y `--solo-fix`.
 
 Las coordenadas quedan en el sistema de la base (ETRS89 si la base lo está).
-La altura es **elipsoidal**: para ortométrica resta la ondulación del geoide
+La altura es la **de la marca** (se descuenta la altura de antena anotada) y
+es **elipsoidal**: para ortométrica resta la ondulación del geoide
 EGM08-REDNAP.
 
-## 9. Precisión esperable (orientativa, cielo abierto)
+## 10. Precisión esperable (orientativa, cielo abierto)
 
 | Caso | Horizontal |
 |---|---|
@@ -190,7 +248,11 @@ app/src/main/java/es/ppk/gnsslogger/
   StakeoutView.java        flecha y diana de replanteo
   core/PointsImporter.java KML / KMZ / CSV (geográficas o UTM)
   core/StakeMath.java      incrementos N/E, distancia, rumbo
-  core/Utm.java            UTM ETRS89 → geográficas
+  core/Utm.java            UTM ETRS89 ↔ geográficas
+  core/IgnStations.java    estaciones ERGNSS del IGN (coordenadas)
+  core/IgnDownloader.java  descarga de datos horarios del IGN
+  core/Hatanaka.java       descompresor Compact RINEX 3 (.crx)
+  core/RinexTools.java     unión de ficheros RINEX y lectura de cabeceras
   core/ObsBuilder.java     pseudodistancia, fase, Doppler (Java puro)
   core/RinexObsWriter.java RINEX 3.03
   core/PointLog.java       CSV de estacionamientos

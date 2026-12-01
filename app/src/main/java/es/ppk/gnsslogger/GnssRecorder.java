@@ -69,7 +69,7 @@ public final class GnssRecorder {
 
     private RinexObsWriter writer;
     private PointLog points;
-    private File dir, obsFile, pointsFile;
+    private File dir, obsFile, pointsFile, emlidFile;
     private String session;
     private volatile boolean recording;
     private long epochsWithPhase;
@@ -103,8 +103,9 @@ public final class GnssRecorder {
         String base = session + "_" + stamp;
         obsFile = new File(dir, base + "." + yy + "o");
         pointsFile = new File(dir, base + "_puntos.csv");
+        emlidFile = new File(dir, base + "_emlid.csv");
         writer = new RinexObsWriter(new File(dir, base + ".body.tmp"));
-        points = new PointLog(pointsFile);
+        points = new PointLog(pointsFile, emlidFile);
         epochsWithPhase = 0;
         lastDiscontinuity = Integer.MIN_VALUE;
         trackingBreaks = 0;
@@ -155,6 +156,7 @@ public final class GnssRecorder {
                 writer.finish(obsFile, hi);
                 files.add(obsFile);
                 files.add(pointsFile);
+                files.add(emlidFile);
             } catch (IOException e) {
                 listener.onMessage("Error al cerrar: " + e.getMessage()
                         + ". Los ficheros siguen en " + dir.getAbsolutePath());
@@ -166,10 +168,10 @@ public final class GnssRecorder {
 
     // ---------------------------------------------------------- estacionamiento
 
-    public void openPoint(String name) {
+    public void openPoint(String name, double antennaHeightM) {
         handler.post(() -> {
             if (points.isOpen()) closePointInternal();
-            points.open(name);
+            points.open(name, antennaHeightM);
         });
     }
 

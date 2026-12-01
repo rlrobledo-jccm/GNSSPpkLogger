@@ -24,7 +24,8 @@ grados decimales y con tiempo GPST en formato aaaa/mm/dd hh:mm:ss.sss
 Las coordenadas quedan en el marco de la estación base. Si usas las
 coordenadas oficiales ETRS89 de una estación de la red del IGN o de tu
 comunidad, el resultado está en ETRS89 y la proyección UTM es la oficial en
-España (ETRS89 / UTM). La altura es elipsoidal: para pasarla a ortométrica
+España (ETRS89 / UTM). La altura es elipsoidal y de la MARCA (ya se ha restado la altura de antena
+anotada en la app). Para pasarla a ortométrica
 resta la ondulación del geoide EGM08-REDNAP en ese punto.
 """
 import argparse
@@ -70,6 +71,7 @@ def read_points(path):
                 "nombre": r["punto"],
                 "ini": datetime.strptime(r["inicio_gpst"], "%Y/%m/%d %H:%M:%S.%f"),
                 "fin": datetime.strptime(r["fin_gpst"], "%Y/%m/%d %H:%M:%S.%f"),
+                "antena": float(r.get("antena_m") or 0.0),
             })
     return pts
 
@@ -161,11 +163,11 @@ def main():
         q_used = min(r["q"] for r in used)
         lat = sum(r["lat"] for r in used) / len(used)
         lon = sum(r["lon"] for r in used) / len(used)
-        h = sum(r["h"] for r in used) / len(used)
-        sde, sdn, sdu = local_enu_std(used, lat, lon, h)
+        h = sum(r["h"] for r in used) / len(used) - p["antena"]  # altura de la marca
+        sde, sdn, sdu = local_enu_std(used, lat, lon, h + p["antena"])
         zone, x, y = utm(lat, lon, a.huso)
         results.append({
-            "punto": p["nombre"], "lat": lat, "lon": lon, "h_elip": h,
+            "punto": p["nombre"], "lat": lat, "lon": lon, "h_elip": h, "antena": p["antena"],
             "huso": zone, "utm_x": x, "utm_y": y,
             "sd_e": sde, "sd_n": sdn, "sd_h": sdu,
             "epocas_usadas": len(used), "epocas_total": len(rows),
@@ -178,12 +180,12 @@ def main():
 
     with open(out_path, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
-        w.writerow(["punto", "lat", "lon", "h_elip", "huso", "utm_x", "utm_y",
+        w.writerow(["punto", "lat", "lon", "h_elip_marca", "antena_m", "huso", "utm_x", "utm_y",
                     "sd_e_m", "sd_n_m", "sd_h_m", "epocas_usadas", "epocas_total",
                     "pct_fix", "calidad", "sats_medio"])
         for r in results:
             w.writerow([r["punto"], f"{r['lat']:.9f}", f"{r['lon']:.9f}", f"{r['h_elip']:.3f}",
-                        r["huso"], f"{r['utm_x']:.3f}", f"{r['utm_y']:.3f}",
+                        f"{r['antena']:.3f}", r["huso"], f"{r['utm_x']:.3f}", f"{r['utm_y']:.3f}",
                         f"{r['sd_e']:.3f}", f"{r['sd_n']:.3f}", f"{r['sd_h']:.3f}",
                         r["epocas_usadas"], r["epocas_total"], f"{r['pct_fix']:.0f}",
                         r["calidad"], f"{r['sats_medio']:.1f}"])

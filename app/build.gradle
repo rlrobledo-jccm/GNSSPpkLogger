@@ -2,6 +2,11 @@ plugins {
     id 'com.android.application'
 }
 
+// En GitHub Actions: número de versión = número de compilación, y repositorio
+// donde la app busca actualizaciones (Releases).
+def runNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1") as Integer
+def repo = System.getenv("GITHUB_REPOSITORY") ?: ""
+
 android {
     namespace 'es.ppk.gnsslogger'
     compileSdk 35
@@ -10,13 +15,29 @@ android {
         applicationId "es.ppk.gnsslogger"
         minSdk 29          // Android 10: MediaStore.Downloads y getCodeType()
         targetSdk 35
-        versionCode 1
-        versionName "1.0"
+        versionCode runNumber
+        versionName "1.0.${runNumber}"
+        resValue "string", "update_repo", repo
+    }
+
+    // Clave de firma fija: así cada APK compilado en GitHub se puede instalar
+    // encima del anterior sin desinstalar (y sin perder los proyectos).
+    signingConfigs {
+        debug {
+            storeFile file('ppk-debug.keystore')
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfig signingConfigs.debug
+        }
         release {
             minifyEnabled false
+            signingConfig signingConfigs.debug
         }
     }
 

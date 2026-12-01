@@ -52,7 +52,11 @@ import java.util.TimeZone;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import es.ppk.gnsslogger.core.IgnDownloader;
+import es.ppk.gnsslogger.core.IgnStations;
+import es.ppk.gnsslogger.core.ObsBuilder;
 import es.ppk.gnsslogger.core.PointsImporter;
+import es.ppk.gnsslogger.core.RinexTools;
 import es.ppk.gnsslogger.core.StakeMath;
 import es.ppk.gnsslogger.core.TargetPoint;
 
@@ -68,7 +72,7 @@ public class MainActivity extends Activity implements GnssRecorder.Listener, Sen
     private ProjectStore store;
 
     // Grabación
-    private EditText session, pointName, targetSeconds;
+    private EditText session, pointName, targetSeconds, antennaHeight;
     private Button btnRecord, btnPoint;
     private TextView status, warning, pointStatus, log;
     private boolean pointOpen, stopping, targetReached;
@@ -103,6 +107,7 @@ public class MainActivity extends Activity implements GnssRecorder.Listener, Sen
         session = findViewById(R.id.session);
         pointName = findViewById(R.id.pointName);
         targetSeconds = findViewById(R.id.targetSeconds);
+        antennaHeight = findViewById(R.id.antennaHeight);
         btnRecord = findViewById(R.id.btnRecord);
         btnPoint = findViewById(R.id.btnPoint);
         status = findViewById(R.id.status);
@@ -139,6 +144,15 @@ public class MainActivity extends Activity implements GnssRecorder.Listener, Sen
         findViewById(R.id.btnNext).setOnClickListener(v -> stepTarget(+1));
         findViewById(R.id.btnMark).setOnClickListener(v -> markStaked());
         findViewById(R.id.btnOccupy).setOnClickListener(v -> occupyHere());
+        findViewById(R.id.btnIgn).setOnClickListener(v -> chooseSessionForBase());
+
+        UpdateChecker updater = new UpdateChecker(this, this::appendLog);
+        findViewById(R.id.btnUpdate).setOnClickListener(v -> updater.check(true));
+        try {
+            ((TextView) findViewById(R.id.versionLabel)).setText("Versión " + getPackageManager()
+                    .getPackageInfo(getPackageName(), 0).versionName);
+        } catch (PackageManager.NameNotFoundException ignored) { }
+        updater.checkDaily();
 
         showTab(false);
         loadProject();
@@ -567,6 +581,94 @@ public class MainActivity extends Activity implements GnssRecorder.Listener, Sen
         }
     }
 
+    // ============================================================ base IGN
+
+    private boolean downloading;
+
+    /** Paso 1: elegir la sesión (RINEX del móvil) para la que se quiere la base. */
+    private void chooseSessionForBase() {
+        if (downloading) { toast("Ya hay una descarga en curso."); return; }
+        File[] fs = store.currentDir().listFiles((d, n) -> n.matches(".*\\.\\d\\do$") && !n.startsWith("BASE_"));
+        if (fs == null || fs.length == 0) { toast("No hay sesiones grabadas en este proyecto."); return; }
+        java.util.Arrays.sort(fs, (x, y) -> Long.compare(y.lastModified(), x.lastModified()));
+        if (fs.length == 1) { chooseStation(fs[0]); return; }
+        String[] names = new String[fs.length];
+        for (int i = 0; i < fs.length; i++) names[i] = fs[i].getName();
+        new AlertDialog.Builder(this)
+                .setTitle("¿Para qué sesión?")
+                .setItems(names, (d, w) -> chooseStation(fs[w]))
+                .show();
+    }
+
+    /** Paso 2: elegir estación entre las más cercanas a la posición de la sesión. */
+    private void chooseStation(File session) {
+        RinexTools.ObsInfo oi;
+        try {
+            oi = RinexTools.readObsInfo(session);
+        } catch (IOException | RuntimeException e) {
+            toast("No se pudo leer la sesión: " + e.getMessage());
+            return;
+        }
+        if (oi.x == 0 && oi.y == 0 && oi.z == 0) {
+            toast("La sesión no tiene posición aproximada (¿se grabó sin cobertura GPS?).");
+            return;
+        }
+        double[] llh = RinexTools.ecefToLlh(oi.x, oi.y, oi.z);
+        List<IgnStations.Station> near = IgnStations.nearest(llh[0], llh[1], llh[2], 6);
+        String[] items = new String[near.size()];
+        for (int i = 0; i < near.size(); i++) {
+            items[i] = String.format(Locale.ROOT, "%s · %.1f km%s", near.get(i).code, near.get(i).distanceKm,
+                    i == 0 ? "  (la más cercana)" : "");
+        }
+        List<java.time.LocalDateTime> hours = IgnDownloader.hoursUtc(oi.first, oi.last, ObsBuilder.leapSeconds);
+        java.time.LocalDateTime lastHourEnd = hours.get(hours.size() - 1).plusHours(1);
+        boolean tooSoon = java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).isBefore(lastHourEnd.plusMinutes(20));
+        new AlertDialog.Builder(this)
+                .setTitle("Estación ERGNSS del IGN")
+                .setItems(items, (d, w) -> {
+                    if (tooSoon) {
+                        new AlertDialog.Builder(this)
+                                .setMessage("El IGN publica cada hora unos minutos después de que termine. "
+                                        + "Puede que la última hora de la sesión aún no esté disponible. ¿Intentarlo igualmente?")
+                                .setPositiveButton("Sí", (d2, w2) -> startIgnDownload(session, near.get(w).code, hours))
+                                .setNegativeButton("Más tarde", null).show();
+                    } else {
+                        startIgnDownload(session, near.get(w).code, hours);
+                    }
+                })
+                .show();
+    }
+
+    /** Paso 3: descarga, descompresión y unión en segundo plano. */
+    private void startIgnDownload(File session, String code, List<java.time.LocalDateTime> hours) {
+        downloading = true;
+        String stem = session.getName().replaceAll("\\.\\d\\do$", "");
+        String baseName = "BASE_" + code + "_" + stem;
+        File dir = store.currentDir();
+        appendLog("Descargando datos de " + code + " (" + hours.size() + " h)…");
+        new Thread(() -> {
+            try {
+                IgnDownloader.Result r = IgnDownloader.download(code, hours, dir, baseName,
+                        msg -> runOnUiThread(() -> appendLog(msg)));
+                runOnUiThread(() -> {
+                    appendLog("Base lista: " + r.obs.getName() + " (" + r.interval + ")"
+                            + (r.nav != null ? " + " + r.nav.getName() : " — sin fichero de navegación"));
+                    if (!r.missingHours.isEmpty()) {
+                        appendLog("Atención: faltan horas " + r.missingHours + ". Repite la descarga más tarde.");
+                    }
+                    toast("Base " + code + " descargada");
+                });
+            } catch (IOException | RuntimeException e) {
+                runOnUiThread(() -> {
+                    appendLog("Error en la descarga de " + code + ": " + e.getMessage());
+                    toast("No se pudo descargar " + code + ". Prueba con la siguiente estación.");
+                });
+            } finally {
+                runOnUiThread(() -> { downloading = false; syncAsync(); });
+            }
+        }, "ign").start();
+    }
+
     // ============================================================ grabación
 
     private void toggleRecording() {
@@ -603,7 +705,7 @@ public class MainActivity extends Activity implements GnssRecorder.Listener, Sen
         if (!pointOpen) {
             String name = pointName.getText().toString().trim();
             if (name.isEmpty()) name = "P" + System.currentTimeMillis() / 1000;
-            recorder.openPoint(name);
+            recorder.openPoint(name, antennaH());
             pointOpen = true;
             targetReached = false;
             btnPoint.setText("Terminar estacionamiento");
@@ -703,6 +805,16 @@ public class MainActivity extends Activity implements GnssRecorder.Listener, Sen
     }
 
     // ============================================================ utilidades
+
+    /** Altura de antena (m) del campo de texto; 0 si está vacío o no es válido. */
+    private double antennaH() {
+        try {
+            double v = Double.parseDouble(antennaHeight.getText().toString().trim().replace(',', '.'));
+            return (v >= 0 && v < 10) ? v : 0;
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
 
     private int parseTarget() {
         try { return Integer.parseInt(targetSeconds.getText().toString().trim()); }
