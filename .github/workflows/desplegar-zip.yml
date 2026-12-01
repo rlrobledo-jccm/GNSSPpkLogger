@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - '*.zip'
+  workflow_dispatch:
 
 permissions:
   contents: write
