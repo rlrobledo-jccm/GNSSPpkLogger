@@ -37,6 +37,13 @@ public final class DgpsProcessor {
     public static double baseElevationMaskDeg = 10.0;
     public static double maxResidualM = 15.0;
     public static double trimSeconds = 5.0;
+    /**
+     * C/N0 mínimo del móvil (dB-Hz). Las señales débiles suelen llegar rebotadas
+     * (multitrayecto / sin visión directa) y sesgan la posición decenas de metros.
+     * Si una época se queda sin satélites suficientes, se repite con minCn0Fallback.
+     */
+    public static double minCn0 = 30.0;
+    public static double minCn0Fallback = 25.0;
 
     public interface Progress { void message(String m); }
 
@@ -164,6 +171,8 @@ public final class DgpsProcessor {
 
     static final class ObsFile {
         double[] xyz;
+        /** C/N0 por época y satélite (solo si el fichero tiene S1C). */
+        final Map<Long, Map<String, Double>> snr = new HashMap<>();
         /** Clave: segundo GPS de la semana redondeado (s); valor: satélite -> C1C. */
         final TreeMap<Long, Map<String, Double>> epochs = new TreeMap<>();
         final Map<Long, Double> exactTime = new HashMap<>();
@@ -185,13 +194,14 @@ public final class DgpsProcessor {
                     o.xyz = new double[]{num(l, 0, 14), num(l, 14, 28), num(l, 28, 42)};
                 } else if (lab.equals("END OF HEADER")) break;
             }
-            int[] idx = new int[128];
+            int[] idx = new int[128], sidx = new int[128];
             Arrays.fill(idx, -1);
+            Arrays.fill(sidx, -1);
             for (char s : new char[]{'G', 'E'}) {
                 List<String> t = types.get(s);
-                if (t != null) idx[s] = t.indexOf("C1C");
+                if (t != null) { idx[s] = t.indexOf("C1C"); sidx[s] = t.indexOf("S1C"); }
             }
-            Map<String, Double> curEp = null;
+            Map<String, Double> curEp = null, curSnr = null;
             while ((l = r.readLine()) != null) {
                 if (l.startsWith(">")) {
                     curEp = null;
@@ -205,7 +215,9 @@ public final class DgpsProcessor {
                     long key = Math.round(sow);
                     if (only != null && !only.contains(key)) continue;
                     curEp = new HashMap<>();
+                    curSnr = new HashMap<>();
                     o.epochs.put(key, curEp);
+                    o.snr.put(key, curSnr);
                     o.exactTime.put(key, sow);
                 } else if (curEp != null && l.length() > 3) {
                     char s = l.charAt(0);
@@ -213,7 +225,13 @@ public final class DgpsProcessor {
                     int a = 3 + 16 * idx[s];
                     if (l.length() < a + 14) continue;
                     String v = l.substring(a, a + 14).trim();
-                    if (!v.isEmpty()) curEp.put(l.substring(0, 3), Double.parseDouble(v));
+                    if (v.isEmpty()) continue;
+                    curEp.put(l.substring(0, 3), Double.parseDouble(v));
+                    if (sidx[s] >= 0) {
+                        int b = 3 + 16 * sidx[s];
+                        String sn = l.length() >= b + 14 ? l.substring(b, b + 14).trim() : "";
+                        if (!sn.isEmpty()) curSnr.put(l.substring(0, 3), Double.parseDouble(sn));
+                    }
                 }
             }
         }
@@ -267,6 +285,16 @@ public final class DgpsProcessor {
             return new double[]{x[0], x[1], x[2], rows.size(), Math.sqrt(ss / rows.size())};
         }
         return null;
+    }
+
+    static Map<String, Double> filterCn0(Map<String, Double> obs, Map<String, Double> snr, double min) {
+        if (snr == null || snr.isEmpty() || min <= 0) return obs;
+        Map<String, Double> out = new HashMap<>();
+        for (Map.Entry<String, Double> e : obs.entrySet()) {
+            Double c = snr.get(e.getKey());
+            if (c == null || c >= min) out.put(e.getKey(), e.getValue());
+        }
+        return out;
     }
 
     /** Mínimos cuadrados con las columnas que tienen datos (reloj GPS / Galileo). */
@@ -351,7 +379,11 @@ public final class DgpsProcessor {
             if (bo == null) continue;
             double t = rov.exactTime.get(en.getKey());
             Map<String, Double> corr = baseCorrections(eph, en.getKey(), bo, bas.xyz);
-            double[] s = solve(eph, t, en.getValue(), corr, x0);
+            Map<String, Double> sn = rov.snr.get(en.getKey());
+            double[] s = solve(eph, t, filterCn0(en.getValue(), sn, minCn0), corr, x0);
+            if (s == null && minCn0Fallback < minCn0) {
+                s = solve(eph, t, filterCn0(en.getValue(), sn, minCn0Fallback), corr, x0);
+            }
             if (s != null) { sol.put(en.getKey(), s); x0 = new double[]{s[0], s[1], s[2]}; }
         }
         res.solvedEpochs = sol.size();
