@@ -299,7 +299,11 @@ public final class GnssRecorder {
             if (l.hasAltitude()) {
                 sumLat += l.getLatitude(); sumLon += l.getLongitude(); sumH += l.getAltitude(); nLoc++;
             }
-            if (points != null) points.onLocation(l.getLatitude(), l.getLongitude(), l.getAltitude());
+            if (points != null && l.hasAltitude()) {
+                double accH = l.hasAccuracy() ? l.getAccuracy() : Double.NaN;
+                double accV = l.hasVerticalAccuracy() ? l.getVerticalAccuracyMeters() : Double.NaN;
+                points.onLocation(l.getLatitude(), l.getLongitude(), l.getAltitude(), accH, accV);
+            }
             listener.onLocation(l);
         }
         // En Android 10 estos métodos aún son abstractos: hay que implementarlos.

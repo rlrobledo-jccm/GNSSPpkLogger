@@ -194,7 +194,7 @@
                 android:id="@+id/btnDgps"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Calcular coordenadas de los puntos (DGPS)" />
+                android:text="Calcular coordenadas de los puntos" />
         </LinearLayout>
 
         <!-- ============ Pestaña REPLANTEO ============ -->

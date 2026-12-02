@@ -64,6 +64,8 @@ public final class DgpsProcessor {
         public int roverEpochs, solvedEpochs;
         public double baseDistanceKm;
         public String baseName;
+        /** "DGPS" o "MOVIL" (mediana de la posición del propio móvil). */
+        public String method = "DGPS";
     }
 
     // ================================================================== efemérides
@@ -476,15 +478,108 @@ public final class DgpsProcessor {
         return out;
     }
 
+    // ============================================================ capacidad del móvil
+
+    /**
+     * true si la sesión tiene fase portadora (ADR) o segunda frecuencia (L5/E5a/B2a).
+     * Solo entonces la corrección con la base mejora al GPS del propio móvil.
+     */
+    public static boolean hasCarrierOrDualFreq(File rover) throws IOException {
+        Map<Character, List<String>> types = new HashMap<>();
+        try (BufferedReader r = reader(rover)) {
+            String l; char cur = ' ';
+            while ((l = r.readLine()) != null) {
+                String lab = l.length() > 60 ? l.substring(60).trim() : "";
+                if (lab.equals("SYS / # / OBS TYPES")) {
+                    if (l.charAt(0) != ' ') cur = l.charAt(0);
+                    List<String> all = types.computeIfAbsent(cur, k -> new ArrayList<>());
+                    for (String ty : l.substring(7, Math.min(60, l.length())).trim().split("\\s+"))
+                        if (ty.length() == 3) all.add(ty);
+                } else if (lab.equals("END OF HEADER")) break;
+            }
+            // columnas de fase (L*) o de código en 2.ª frecuencia (C5*, C7*)
+            Map<Character, List<Integer>> idx = new HashMap<>();
+            for (Map.Entry<Character, List<String>> e : types.entrySet()) {
+                List<Integer> ii = new ArrayList<>();
+                for (int k = 0; k < e.getValue().size(); k++) {
+                    String ty = e.getValue().get(k);
+                    if (ty.charAt(0) == 'L' || (ty.charAt(0) == 'C' && (ty.charAt(1) == '5' || ty.charAt(1) == '7'))) ii.add(k);
+                }
+                idx.put(e.getKey(), ii);
+            }
+            int n = 0;
+            while ((l = r.readLine()) != null && n++ < 200_000) {
+                if (l.isEmpty() || l.charAt(0) == '>') continue;
+                List<Integer> ii = idx.get(l.charAt(0));
+                if (ii == null) continue;
+                for (int k : ii) {
+                    int a = 3 + 16 * k;
+                    if (a >= l.length()) continue;
+                    String v = l.substring(a, Math.min(a + 14, l.length())).trim();
+                    if (v.isEmpty()) continue;
+                    try { if (Double.parseDouble(v) != 0) return true; } catch (NumberFormatException ignored) { }
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Coordenadas a partir de la mediana de la posición del propio móvil (*_puntos.csv). */
+    public static Result fromPhoneFixes(File points) throws IOException {
+        Result res = new Result();
+        res.method = "MOVIL";
+        res.baseName = "";
+        try (BufferedReader r = reader(points)) {
+            String head = r.readLine();
+            if (head == null) return res;
+            List<String> h = Arrays.asList(head.split(","));
+            int iA = h.indexOf("antena_m"), iLa = h.indexOf("lat_movil"), iLo = h.indexOf("lon_movil"),
+                    iH = h.indexOf("h_movil"), iN = h.indexOf("n_movil"), iE = h.indexOf("epocas"),
+                    iPh = h.indexOf("precision_h_movil_m"), iPv = h.indexOf("precision_v_movil_m");
+            String l;
+            while ((l = r.readLine()) != null) {
+                String[] c = l.split(",", -1);
+                if (c.length < 3 || c[0].isEmpty()) continue;
+                double lat = num(c, iLa), lon = num(c, iLo), hh = num(c, iH);
+                if (Double.isNaN(lat) || Double.isNaN(lon)) continue;
+                PointResult p = new PointResult();
+                p.name = c[0];
+                p.antenna = Double.isNaN(num(c, iA)) ? 0 : num(c, iA);
+                p.lat = lat; p.lon = lon;
+                p.hMark = Double.isNaN(hh) ? Double.NaN : hh - p.antenna;
+                double[] utm = Utm.fromLatLon(lat, lon, 0);
+                p.zone = (int) utm[0]; p.utmX = utm[1]; p.utmY = utm[2];
+                p.precH = num(c, iPh); p.precV = num(c, iPv);
+                p.sdE = p.sdN = p.sdH = Double.NaN;
+                double ne = num(c, iN);
+                p.epochs = Double.isNaN(ne) ? (int) Math.max(0, num(c, iE)) : (int) ne;
+                p.epochsTotal = Double.isNaN(num(c, iE)) ? p.epochs : (int) num(c, iE);
+                p.meanSats = Double.NaN;
+                res.points.add(p);
+            }
+        }
+        res.roverEpochs = res.solvedEpochs = 0;
+        return res;
+    }
+
+    private static double num(String[] c, int i) {
+        if (i < 0 || i >= c.length || c[i].trim().isEmpty()) return Double.NaN;
+        try { return Double.parseDouble(c[i].trim()); } catch (NumberFormatException e) { return Double.NaN; }
+    }
+
+    private static String fm(String fmt, double v) { return Double.isNaN(v) ? "" : String.format(Locale.ROOT, fmt, v); }
+
     // ===================================================================== salida
 
     public static void writeCsv(Result r, File f) throws IOException {
         StringBuilder sb = new StringBuilder("punto,lat,lon,h_elip_marca,antena_m,huso,utm_x,utm_y,"
                 + "precision_h_m,precision_v_m,sd_e_m,sd_n_m,sd_h_m,epocas,epocas_total,sats_medio,metodo,base\n");
         for (PointResult p : r.points) {
-            sb.append(String.format(Locale.ROOT, "%s,%.9f,%.9f,%.3f,%.3f,%d,%.3f,%.3f,%.2f,%.2f,%.2f,%.2f,%.2f,%d,%d,%.1f,DGPS,%s%n",
-                    p.name, p.lat, p.lon, p.hMark, p.antenna, p.zone, p.utmX, p.utmY, p.precH, p.precV,
-                    p.sdE, p.sdN, p.sdH, p.epochs, p.epochsTotal, p.meanSats, r.baseName));
+            sb.append(String.join(",", p.name, fm("%.9f", p.lat), fm("%.9f", p.lon), fm("%.3f", p.hMark),
+                    fm("%.3f", p.antenna), String.valueOf(p.zone), fm("%.3f", p.utmX), fm("%.3f", p.utmY),
+                    fm("%.2f", p.precH), fm("%.2f", p.precV), fm("%.2f", p.sdE), fm("%.2f", p.sdN), fm("%.2f", p.sdH),
+                    String.valueOf(p.epochs), String.valueOf(p.epochsTotal), fm("%.1f", p.meanSats),
+                    r.method, r.baseName == null ? "" : r.baseName)).append('\n');
         }
         java.nio.file.Files.write(f.toPath(), sb.toString().getBytes(StandardCharsets.UTF_8));
     }
@@ -493,12 +588,17 @@ public final class DgpsProcessor {
         StringBuilder sb = new StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
                 + "<kml xmlns=\"http://www.opengis.net/kml/2.2\">\n<Document>\n");
         for (PointResult p : r.points) {
+            String desc = "MOVIL".equals(r.method)
+                    ? "GPS del móvil (mediana del estacionamiento)" + (Double.isNaN(p.precH) ? ""
+                        : String.format(Locale.ROOT, " · precisión Android ±%.1f m (H)", p.precH)
+                          + (Double.isNaN(p.precV) ? "" : String.format(Locale.ROOT, " ±%.1f m (V)", p.precV)))
+                    : String.format(Locale.ROOT, "DGPS · precisión estimada ±%.1f m (H) ±%.1f m (V) · %d épocas · %.1f satélites · base %s",
+                        p.precH, p.precV, p.epochs, p.meanSats, r.baseName);
+            double hz = Double.isNaN(p.hMark) ? 0 : p.hMark;
             sb.append(String.format(Locale.ROOT, "  <Placemark>\n    <name>%s</name>\n    <description><![CDATA["
-                            + "DGPS · precisión estimada ±%.1f m (H) ±%.1f m (V)<br/>UTM %dN: %.3f / %.3f · h elip marca %.3f m<br/>"
-                            + "%d épocas · %.1f satélites · base %s]]></description>\n"
+                            + "%s<br/>UTM %dN: %.3f / %.3f · h elip marca %s m]]></description>\n"
                             + "    <Point><coordinates>%.9f,%.9f,%.3f</coordinates></Point>\n  </Placemark>\n",
-                    xml(p.name), p.precH, p.precV, p.zone, p.utmX, p.utmY, p.hMark, p.epochs, p.meanSats,
-                    xml(r.baseName), p.lon, p.lat, p.hMark));
+                    xml(p.name), xml(desc), p.zone, p.utmX, p.utmY, fm("%.3f", p.hMark), p.lon, p.lat, hz));
         }
         sb.append("</Document>\n</kml>\n");
         java.nio.file.Files.write(f.toPath(), sb.toString().getBytes(StandardCharsets.UTF_8));

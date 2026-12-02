@@ -167,21 +167,26 @@ frecuencia disponible (1 s si existe):
 Comprueba que las coordenadas de la cabecera del RINEX de la base son las
 oficiales ETRS89 (si no, ponlas a mano en RTKLIB: *Options → Positions → Base*).
 
-## 7. Coordenadas directamente en la app (DGPS)
+## 7. Coordenadas directamente en la app
 
-Pestaña GRABACIÓN → **Calcular coordenadas de los puntos (DGPS)**:
+Pestaña GRABACIÓN → **Calcular coordenadas de los puntos**. La app mira la sesión
+y elige el método sola:
 
-1. Elige la sesión. Si aún no tiene base, la app ofrece descargarla.
-2. Corrige cada época del móvil con la estación base (código, GPS + Galileo)
-   y promedia cada estacionamiento (mediana, descartando 5 s al principio y al final).
-3. Muestra y guarda en el proyecto:
-   - `SESION_coordenadas.csv`: UTM, altura elipsoidal de la marca, precisión estimada
-   - `SESION_puntos.kml`: para Google Earth, QGIS, etc.
+- **Móvil sin fase ni doble frecuencia** (p. ej. Samsung XCover6 Pro): usa la
+  posición del propio GPS del móvil, mediana de todo el estacionamiento, con la
+  precisión que indica Android. No hace falta descargar la base. Las pruebas
+  demostraron que, sin fase, la corrección con la base no mejora esta posición:
+  el error de estos móviles viene de su antena (rebotes), y eso la base no lo corrige.
+- **Móvil con fase (ADR) o doble frecuencia (L5/E5a)**: corrige cada época con la
+  estación base del IGN (DGPS por código, GPS + Galileo) y promedia cada
+  estacionamiento (mediana, descartando 5 s al principio y al final). Si aún no
+  hay base, la app ofrece descargarla. Para precisión submétrica con fase, usa
+  además Emlid Studio o RTKLIB (apartados siguientes).
 
-Es el método adecuado para móviles **sin fase** (p. ej. Samsung con Snapdragon),
-con los que Emlid Studio no llega a dar solución diferencial. La precisión
-depende sobre todo del sitio: a cielo abierto y con 10 min por punto, del orden
-de 1 m; junto a edificios, decenas de metros.
+Resultado, guardado en el proyecto:
+- `SESION_coordenadas.csv`: UTM, altura elipsoidal de la marca, precisión y método
+  (`MOVIL` o `DGPS`).
+- `SESION_puntos.kml`: para Google Earth, QGIS, etc.
 
 ## 7 bis. Postproceso con Emlid Studio (móviles con fase)
 

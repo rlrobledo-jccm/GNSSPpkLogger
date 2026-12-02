@@ -691,11 +691,48 @@ public class MainActivity extends Activity implements GnssRecorder.Listener, Sen
         if (computing) { toast("Ya hay un cálculo en curso."); return; }
         File[] fs = sessions();
         if (fs == null || fs.length == 0) { toast("No hay sesiones grabadas en este proyecto."); return; }
-        if (fs.length == 1) { startDgps(fs[0]); return; }
+        if (fs.length == 1) { startCompute(fs[0]); return; }
         String[] names = new String[fs.length];
         for (int i = 0; i < fs.length; i++) names[i] = fs[i].getName();
         new AlertDialog.Builder(this).setTitle("¿Qué sesión calculo?")
-                .setItems(names, (d, w) -> startDgps(fs[w])).show();
+                .setItems(names, (d, w) -> startCompute(fs[w])).show();
+    }
+
+    /**
+     * Elige el método: con fase portadora o doble frecuencia se corrige con la base (DGPS);
+     * sin ellas la corrección no mejora al GPS del móvil y se usa directamente su posición.
+     */
+    private void startCompute(File session) {
+        computing = true;
+        new Thread(() -> {
+            boolean capable;
+            try { capable = DgpsProcessor.hasCarrierOrDualFreq(session); }
+            catch (IOException e) { capable = false; }
+            final boolean dgps = capable;
+            runOnUiThread(() -> {
+                computing = false;
+                if (dgps) startDgps(session); else startDirect(session);
+            });
+        }, "capacidad").start();
+    }
+
+    private void startDirect(File session) {
+        String stem = session.getName().replaceAll("\\.\\d\\do$", "");
+        File dir = store.currentDir();
+        File points = new File(dir, stem + "_puntos.csv");
+        if (!points.exists()) { toast("No encuentro " + points.getName()); return; }
+        appendLog("Sin fase ni doble frecuencia: coordenadas directas del GPS del móvil.");
+        try {
+            DgpsProcessor.Result r = DgpsProcessor.fromPhoneFixes(points);
+            File csv = new File(dir, stem + "_coordenadas.csv");
+            File kml = new File(dir, stem + "_puntos.kml");
+            DgpsProcessor.writeCsv(r, csv);
+            DgpsProcessor.writeKml(r, kml);
+            showDgps(r, csv, kml);
+            syncAsync();
+        } catch (IOException | RuntimeException e) {
+            appendLog("Error en el cálculo: " + e.getMessage());
+        }
     }
 
     private void startDgps(File session) {
@@ -735,21 +772,34 @@ public class MainActivity extends Activity implements GnssRecorder.Listener, Sen
     }
 
     private void showDgps(DgpsProcessor.Result r, File csv, File kml) {
+        boolean movil = "MOVIL".equals(r.method);
         StringBuilder sb = new StringBuilder();
-        sb.append(String.format(Locale.ROOT, "Épocas con solución: %d de %d · base a %.1f km%n%n",
+        if (movil) sb.append("Este móvil no registra fase ni doble frecuencia: la corrección con la base no "
+                + "mejora su posición, así que se usa la del propio GPS (mediana del estacionamiento).\n\n");
+        else sb.append(String.format(Locale.ROOT, "Épocas con solución: %d de %d · base a %.1f km%n%n",
                 r.solvedEpochs, r.roverEpochs, r.baseDistanceKm));
-        if (r.points.isEmpty()) sb.append("Ningún estacionamiento con datos suficientes.");
+        if (r.points.isEmpty()) sb.append(movil ? "Ningún estacionamiento tiene posición del móvil."
+                : "Ningún estacionamiento con datos suficientes.");
         for (DgpsProcessor.PointResult p : r.points) {
-            sb.append(String.format(Locale.ROOT, "%s%n  UTM %dN  X %.2f  Y %.2f%n  h elip (marca) %.2f m%n"
-                            + "  precisión estimada ±%.1f m (H)  ±%.1f m (V)%n  %d épocas · %.1f satélites%n%n",
-                    p.name, p.zone, p.utmX, p.utmY, p.hMark, p.precH, p.precV, p.epochs, p.meanSats));
+            sb.append(String.format(Locale.ROOT, "%s%n  UTM %dN  X %.2f  Y %.2f%n", p.name, p.zone, p.utmX, p.utmY));
+            sb.append(Double.isNaN(p.hMark) ? "  h elip (marca) no disponible\n"
+                    : String.format(Locale.ROOT, "  h elip (marca) %.2f m%n", p.hMark));
+            if (movil) {
+                sb.append(Double.isNaN(p.precH) ? "  precisión: no disponible (sesión antigua)\n"
+                        : String.format(Locale.ROOT, "  precisión Android ±%.1f m (H)%s%n", p.precH,
+                            Double.isNaN(p.precV) ? "" : String.format(Locale.ROOT, "  ±%.1f m (V)", p.precV)));
+                sb.append(String.format(Locale.ROOT, "  %d posiciones%n%n", p.epochs));
+            } else {
+                sb.append(String.format(Locale.ROOT, "  precisión estimada ±%.1f m (H)  ±%.1f m (V)%n  %d épocas · %.1f satélites%n%n",
+                        p.precH, p.precV, p.epochs, p.meanSats));
+            }
         }
         sb.append("Guardado en ").append(csv.getName()).append(" y ").append(kml.getName());
         TextView tv = new TextView(this);
         tv.setText(sb.toString());
         tv.setTextIsSelectable(true);
         tv.setPadding(48, 24, 48, 0);
-        new AlertDialog.Builder(this).setTitle("Coordenadas DGPS").setView(tv)
+        new AlertDialog.Builder(this).setTitle(movil ? "Coordenadas (GPS del móvil)" : "Coordenadas DGPS").setView(tv)
                 .setPositiveButton("Aceptar", null).show();
         appendLog("Coordenadas: " + csv.getName() + ", " + kml.getName());
     }
